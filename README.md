@@ -1,5 +1,5 @@
 # pacbio_hifi_assembly
-This pipeline automates via snakemake the genome assembly of PacBio HiFi and Oxford Nanopore reads (read chemistries >= r10.4) using [Hifiasm](https://github.com/chhylp123/hifiasm). It takes either BAM files or FASTQ files from sequencing as input and will output a final primary assembly plus two haplotype assemblies and calculate basic assembly QC metrics from QUAST, BUSCO completeness using compleasm and estimate completeness and accuracy with kmers using Merqury.  
+This pipeline automates via snakemake the genome assembly of PacBio HiFi and Oxford Nanopore reads (read chemistries >= r10.4) using [Hifiasm](https://github.com/chhylp123/hifiasm). It takes either BAM files or FASTQ files from sequencing as input, calculates basic QC stats on the input reads (number of reads, total bases, read length and quality distributions) using [seqkit](https://bioinf.shenwei.me/seqkit/), and will output a final primary assembly plus two haplotype assemblies and calculate basic assembly QC metrics from QUAST, BUSCO completeness using compleasm and estimate completeness and accuracy with kmers using Merqury. All QC results for each sample are compiled into a single interactive HTML report.  
 
 ## Getting the pipeline  
 Simply clone this repository from Github, after making sure git is installed on your machine! (Note: if you are using the Harvard Canon computing cluster, git is installed by default):  
@@ -142,3 +142,11 @@ snakemake \
 (NOTE: when doing a full run with your own data, if you created your own version of the `config/config.yaml` file, be sure to change the `--configfile` parameter to point towards the correct location of the YAML file!)
 
 You can now detach from the `screen` session (press `Ctrl + A` then `D`) and log out and the parent job will continue running in the background! Keep an eye on the pipeline progress by checking the `pipe.out` file and/or the files in the `logs/` directory.
+
+## Outputs
+All outputs are written to `workflow/results/`:
+
+- `{sample}.qc_report.html`: an interactive QC report for each sample, summarizing the input reads (read length and quality distributions, estimated coverage), assembly statistics (QUAST), gene completeness (compleasm) and k-mer QV, completeness and copy-number spectra (Merqury). The file is self-contained, so you can download it and open it in any web browser.
+- `assembly/`: the final primary (`{sample}.p_ctg.fa`) and haplotype (`{sample}.hap1.p_ctg.fa`, `{sample}.hap2.p_ctg.fa`) assemblies
+- `read_qc/`: summary stats and read length/quality histograms of the input reads
+- `assembly_qc/`: the full output of QUAST, compleasm and Merqury

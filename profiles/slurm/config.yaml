@@ -6,12 +6,16 @@ default-resources:
 
 set-threads:
   bam2fastq: 1
+  read_qc: 4
   adapterfilt: 4
   hifiasm: 20
   gfa_to_fasta: 1
   rename_contig: 1
   quast: 4
   busco: 4
+  meryl_count: 4
+  merqury: 4
+  qc_report: 1
 
 set-resources:
   bam2fastq:
@@ -26,6 +30,12 @@ set-resources:
     cpus_per_task: 1
     mem_mb: 36000
     runtime: "72h"
+  read_qc:
+    nodes: 1
+    tasks: 1
+    cpus_per_task: 4
+    mem_mb: 8000
+    runtime: "12h"
   adapterfilt:
     nodes: 1
     tasks: 1
@@ -35,7 +45,7 @@ set-resources:
   hifiasm:
     nodes: 1
     tasks: 1
-    cpus_per_task: 4
+    cpus_per_task: 20
     mem_mb: 100000
     runtime: "1d"
   gfa_to_fasta:
@@ -74,3 +84,9 @@ set-resources:
     cpus_per_task: 4
     mem_mb: 16000
     runtime: "12h"
+  qc_report:
+    nodes: 1
+    tasks: 1
+    cpus_per_task: 1
+    mem_mb: 4000
+    runtime: "1h"

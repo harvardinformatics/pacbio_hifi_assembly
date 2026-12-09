@@ -4,3 +4,7 @@ logs/
 *.html
 *.ipynb_checkpoints
 *.out
+*.merylData
+*.merylIndex
+*bingus*
+mb_downloads/

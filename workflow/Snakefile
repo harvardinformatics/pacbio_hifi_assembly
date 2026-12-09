@@ -143,6 +143,18 @@ def get_lineage(wildcards):
     else:
         return f"-l {lineage}"
 
+#Fxn to describe the sample's input data for the QC report's workflow diagram
+def get_report_sample_args(wildcards):
+    samp = config["samples"][wildcards.sample]
+    platform = "hifi" if "hifi" in samp else "ont"
+    n_files = len(get_reads(wildcards))
+    args = [f"--platform {platform}", f"--read-format {samp['readFileType']}", f"--num-read-files {n_files}"]
+    if samp.get("hic1"):
+        args.append("--hic")
+    if samp.get("ultralong"):
+        args.append("--ultralong")
+    return " ".join(args)
+
 ###########################################################
 
 wildcard_constraints:
@@ -150,6 +162,8 @@ wildcard_constraints:
 
 rule all:
     input:
+        expand("results/{sample}.qc_report.html", sample=samples),
+        expand("results/read_qc/{sample}.read_stats.tsv", sample=samples),
         expand("results/assembly_qc/{sample}.{haplo}.quast/report.txt", haplo=haplotypes, sample=samples),
         expand("results/assembly_qc/{sample}.p_ctg.compleasm/summary.txt", sample=samples),
         expand("results/assembly_qc/{sample}.p_ctg.merqury", sample=samples)
@@ -197,6 +211,38 @@ rule combineFastq:
         else
             zcat "${{file_array[@]}}" | gzip > {output}
         fi
+        """
+
+#Basic QC stats on the combined input reads (read count, length + quality distributions) for the QC report
+#Per-read quality is the Phred-scaled mean per-base error probability (seqkit avg.qual)
+rule read_qc:
+    input:
+        reads = get_assem_input,
+        script = workflow.basedir + "/scripts/read_qc_stats.py"
+    output:
+        stats = "results/read_qc/{sample}.read_stats.tsv",
+        len_hist = "results/read_qc/{sample}.read_length_hist.tsv",
+        qual_hist = "results/read_qc/{sample}.read_quality_hist.tsv"
+    conda:
+        "envs/read_qc.yaml"
+    params:
+        len_bin = 100, #histogram bin width (bp)
+        qual_bin = 0.5 #histogram bin width (Phred)
+    log:
+        "logs/{sample}.read_qc.out"
+    shell:
+        """
+        mkdir -p $(dirname {log})
+        {{
+        seqkit fx2tab -j {threads} -n -i -l -q -g -H {input.reads} \
+            | python {input.script} \
+                --sample {wildcards.sample} \
+                --len-bin {params.len_bin} \
+                --qual-bin {params.qual_bin} \
+                --stats {output.stats} \
+                --len-hist {output.len_hist} \
+                --qual-hist {output.qual_hist}
+        }} 2> {log}
         """
 
 # WIP: need more sophsiticated method to trim reads that works for both ONT and PB...
@@ -265,7 +311,8 @@ rule quast:
     params:
         prefix="results/assembly_qc/{sample}.{haplo}.quast"
     output:
-        "results/assembly_qc/{sample}.{haplo}.quast/report.txt"
+        report = "results/assembly_qc/{sample}.{haplo}.quast/report.txt",
+        tsv = "results/assembly_qc/{sample}.{haplo}.quast/report.tsv"
     conda:
         "envs/quast.yaml"
     log:
@@ -290,7 +337,7 @@ rule meryl_count:
     shell:
         """
         mkdir -p $(dirname {log})
-        meryl count k={params.k} output {output.db} {input} &> {log}
+        meryl count k={params.k} threads={threads} output {output.db} {input} &> {log}
         """
 
 rule merqury:
@@ -303,11 +350,18 @@ rule merqury:
         "envs/merqury.yaml"
     params:
         prefix="merqury_{sample}.p_ctg"
-    shell:
+    log:
+        "logs/{sample}.merqury.out"
+    shell: #merqury.sh writes all its outputs and intermediates to the working dir, so run it inside the output dir
+           #merqury.sh has no threads option; its meryl calls use OMP_NUM_THREADS, but meryl prefers
+           #SLURM_JOB_CPUS_PER_NODE when set (i.e. the whole allocation), so unset that for merqury
         """
-        mkdir -p {output}
-        merqury.sh {input.db} {input.asm} {params.prefix}
-        mv merqury_* {output}
+        mkdir -p {output} $(dirname {log})
+        db=$(realpath {input.db})
+        asm=$(realpath {input.asm})
+        log=$(realpath {log})
+        cd {output}
+        env -u SLURM_JOB_CPUS_PER_NODE OMP_NUM_THREADS={threads} merqury.sh $db $asm {params.prefix} &> $log
         """
 
 #Add in compleasm/BUSCO for QC (default: eukaryota db)
@@ -327,4 +381,52 @@ rule busco:
         """
         mkdir -p $(dirname {log})
         compleasm run -a {input} -o {params.prefix} -t {threads} {params.lineage} &> {log}
+        """
+
+#Compile read + assembly QC into a single self-contained interactive HTML report per sample
+rule qc_report:
+    input:
+        read_stats = "results/read_qc/{sample}.read_stats.tsv",
+        len_hist = "results/read_qc/{sample}.read_length_hist.tsv",
+        qual_hist = "results/read_qc/{sample}.read_quality_hist.tsv",
+        quast_pri = "results/assembly_qc/{sample}.p_ctg.quast/report.tsv",
+        quast_hap1 = "results/assembly_qc/{sample}.hap1.p_ctg.quast/report.tsv",
+        quast_hap2 = "results/assembly_qc/{sample}.hap2.p_ctg.quast/report.tsv",
+        busco = "results/assembly_qc/{sample}.p_ctg.compleasm/summary.txt",
+        merqury = "results/assembly_qc/{sample}.p_ctg.merqury",
+        #script + template are inputs so editing them triggers a rerun of the report
+        script = workflow.basedir + "/scripts/qc_report.py",
+        template = workflow.basedir + "/scripts/qc_report_template.html"
+    output:
+        "results/{sample}.qc_report.html"
+    conda:
+        "envs/qc_report.yaml"
+    params:
+        #merqury output file prefix: <merqury prefix>, and <merqury prefix>.<assembly name> for per-assembly files
+        merqury_prefix = "results/assembly_qc/{sample}.p_ctg.merqury/merqury_{sample}.p_ctg",
+        merqury_asm = "{sample}.p_ctg",
+        kmer = rules.meryl_count.params.k,
+        sample_args = get_report_sample_args
+    log:
+        "logs/{sample}.qc_report.out"
+    shell:
+        """
+        mkdir -p $(dirname {log})
+        python {input.script} \
+            --sample {wildcards.sample} \
+            {params.sample_args} \
+            --kmer-size {params.kmer} \
+            --read-stats {input.read_stats} \
+            --read-length-hist {input.len_hist} \
+            --read-quality-hist {input.qual_hist} \
+            --quast-primary {input.quast_pri} \
+            --quast-hap1 {input.quast_hap1} \
+            --quast-hap2 {input.quast_hap2} \
+            --compleasm {input.busco} \
+            --merqury-qv {params.merqury_prefix}.qv \
+            --merqury-completeness {params.merqury_prefix}.completeness.stats \
+            --merqury-spectra-cn {params.merqury_prefix}.{params.merqury_asm}.spectra-cn.hist \
+            --merqury-asm-only {params.merqury_prefix}.{params.merqury_asm}.only.hist \
+            --template {input.template} \
+            --output {output} &> {log}
         """
