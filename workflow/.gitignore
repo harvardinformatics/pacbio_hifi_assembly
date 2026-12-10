@@ -2,6 +2,7 @@
 results/
 logs/
 *.html
+!scripts/qc_report_template.html
 *.ipynb_checkpoints
 *.out
 *.merylData

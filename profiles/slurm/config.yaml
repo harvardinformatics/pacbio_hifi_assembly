@@ -15,6 +15,7 @@ set-threads:
   busco: 4
   meryl_count: 4
   merqury: 4
+  contig_lengths: 1
   qc_report: 1
 
 set-resources:
@@ -84,6 +85,12 @@ set-resources:
     cpus_per_task: 4
     mem_mb: 16000
     runtime: "12h"
+  contig_lengths:
+    nodes: 1
+    tasks: 1
+    cpus_per_task: 1
+    mem_mb: 4000
+    runtime: "1h"
   qc_report:
     nodes: 1
     tasks: 1

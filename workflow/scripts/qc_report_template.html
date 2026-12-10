@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ sample }} · assembly QC report</title>
+<style>
+/* Color roles. Plots read these too (via each trace's meta.color), so light/dark swap in one place. */
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --surface-2: #f4f4f4;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac;
+  --deemph: #8c8c8c; --link: #1757ac;
+  --on-series-1: #ffffff; --on-series-2: #ffffff; --on-series-3: #ffffff; --on-series-4: #0b0b0b; --on-series-5: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --surface-2: #222222;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
+    --deemph: #7d7d7d; --link: #84b9f3;
+    --on-series-4: #ffffff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --surface-2: #222222;
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
+  --deemph: #7d7d7d; --link: #84b9f3;
+  --on-series-4: #ffffff;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text-primary);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 32px; }
+header.page { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+              flex-wrap: wrap; margin-bottom: 16px; }
+header.page .eyebrow { font-size: 12px; color: var(--text-secondary); margin: 0 0 2px; }
+header.page h1 { font-size: 24px; font-weight: 600; margin: 0; }
+header.page .meta { font-size: 12px; color: var(--text-secondary); display: flex; gap: 12px; align-items: center; }
+button { font: inherit; color: inherit; }
+.btn { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 4px 10px;
+       font-size: 12px; cursor: pointer; }
+.btn:hover { background: var(--surface-2); }
+:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+
+.row { display: grid; gap: 16px; margin-bottom: 16px; }
+.row-1 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+.row-2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.row-3 { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.row-4 { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+@media (max-width: 1000px) { .row { grid-template-columns: minmax(0, 1fr); } }
+
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+        padding: 16px 18px; min-width: 0; scroll-margin-top: 16px; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px;
+             flex-wrap: wrap; margin-bottom: 10px; }
+.card h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.badge { font-size: 12px; color: var(--text-secondary); background: var(--surface-2);
+         border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.badge strong { color: var(--text-primary); font-weight: 600; }
+.caption { font-size: 12px; color: var(--text-secondary); margin: 8px 0 0; }
+
+.toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+           border-bottom: 1px solid var(--grid); margin-bottom: 8px; }
+[role="tablist"] { display: flex; gap: 2px; }
+[role="tab"] { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px;
+               padding: 6px 10px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+[role="tab"][aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); font-weight: 600; }
+[role="tab"]:hover { color: var(--text-primary); }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 6px; }
+.seg button { background: none; border: 0; padding: 3px 10px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--surface-2); color: var(--text-primary); font-weight: 600; }
+.seg button + button { border-left: 1px solid var(--border); }
+.plot { width: 100%; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 5px 8px; border-bottom: 1px solid var(--grid); text-align: left; }
+th { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr:hover { background: var(--surface-2); }
+details { margin-top: 8px; font-size: 13px; }
+details summary { cursor: pointer; color: var(--text-secondary); font-size: 12px; }
+.scroll { max-height: 320px; overflow: auto; margin-top: 6px; border: 1px solid var(--grid); border-radius: 8px; }
+.scroll th { position: sticky; top: 0; background: var(--surface-1); }
+
+.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin-top: 12px; }
+@media (max-width: 560px) { .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.stat .label { font-size: 12px; color: var(--text-secondary); }
+.stat .value { font-size: 16px; font-weight: 600; }
+.tiles { display: grid; gap: 14px; }
+.tile .label { font-size: 12px; color: var(--text-secondary); }
+.tile .value { font-size: 28px; font-weight: 600; line-height: 1.2; }
+.tile .sub { font-size: 12px; color: var(--text-secondary); }
+dl.info { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 12px 0 0; font-size: 13px; }
+dl.info dt { color: var(--text-secondary); }
+dl.info dd { margin: 0; }
+a { color: var(--link); }
+.nowrap { white-space: nowrap; }
+.stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px 24px; }
+@media (max-width: 1000px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mono, .files code { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.files h3 { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 14px 0 4px; }
+.files ul { list-style: none; margin: 0; padding: 0; }
+.files li { margin: 0 0 6px; }
+.files code.abs { display: block; color: var(--text-secondary); }
+
+/* workflow diagram */
+svg.wf { width: 100%; height: auto; display: block; }
+.wf-node rect { fill: var(--surface-2); stroke: var(--axis); stroke-width: 1; }
+.wf-link:hover rect { stroke: var(--text-secondary); }
+.wf-title { fill: var(--text-primary); font-size: 14px; font-weight: 600; }
+.wf-sub { fill: var(--text-secondary); font-size: 12px; }
+.wf-head { fill: var(--text-secondary); font-size: 12.5px; }
+.wf-edge { fill: none; stroke: var(--axis); stroke-width: 1.25; }
+.wf-arrow { fill: var(--axis); }
+
+/* BUSCO tall segmented bar */
+.segbar { display: flex; gap: 2px; height: 28px; margin: 14px 0 8px; }
+.segbar .part { border-radius: 4px; display: flex; align-items: center; padding: 0 6px; min-width: 0;
+                font-size: 12px; font-weight: 600; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+footer { font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+footer ul { margin: 4px 0 0; padding-left: 18px; }
+</style>
+</head>
+<body>
+<main>
+<header class="page">
+  <div>
+    <p class="eyebrow">Assembly QC report</p>
+    <h1>{{ sample }}</h1>
+  </div>
+  <div class="meta">
+    <span>Generated {{ generated }}</span>
+    <button class="btn" id="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
+  </div>
+</header>
+
+<!-- Highlights -->
+<div class="row">
+  <section class="card" id="highlights" aria-labelledby="h-highlights">
+    <div class="card-head">
+      <h2 id="h-highlights">Highlights</h2>
+      <span class="badge">Primary assembly · haplotypes underneath</span>
+    </div>
+    <div class="kpis">
+      {% for label, value, sub in highlights %}
+      <div class="tile"><div class="label">{{ label }}</div><div class="value">{{ value }}</div><div class="sub">{{ sub }}</div></div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<!-- Row 1: sample + input data, input reads -->
+<div class="row row-1">
+  <section class="card" id="inputs" aria-labelledby="h-inputs">
+    <div class="card-head">
+      <h2 id="h-inputs">Sample &amp; input data</h2>
+      <span class="badge">Sample <strong>{{ sample }}</strong></span>
+    </div>
+    <dl class="info">
+      {% for label, value in sample_info %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}
+    </dl>
+    <div class="files">
+      {% for label, files in input_files %}
+      <h3>{{ label }}</h3>
+      <ul>{% for path, abs in files %}<li><code>{{ path }}</code>{% if abs %}<code class="abs">{{ abs }}</code>{% endif %}</li>{% endfor %}</ul>
+      {% endfor %}
+    </div>
+    <p class="caption">Input files as given in the config file{% if any_relative %}, with relative paths resolved from the workflow directory underneath{% endif %}.</p>
+  </section>
+
+  <section class="card" id="reads" aria-labelledby="h-reads">
+    <div class="card-head">
+      <h2 id="h-reads">Input reads</h2>
+      <span class="badge"><strong>{{ num_reads }}</strong> reads · est. <strong>{{ coverage }}</strong> coverage</span>
+    </div>
+    <div class="toolbar">
+      <div role="tablist" aria-label="Read distributions">
+        <button role="tab" id="tab-len" aria-controls="panel-len" aria-selected="true">Read length</button>
+        <button role="tab" id="tab-qual" aria-controls="panel-qual" aria-selected="false" tabindex="-1">Read quality</button>
+      </div>
+      <div class="seg" role="group" aria-label="Count by">
+        <button type="button" data-yswitch="0" aria-pressed="true">Reads</button>
+        <button type="button" data-yswitch="1" aria-pressed="false">Bases</button>
+      </div>
+    </div>
+    <div role="tabpanel" id="panel-len" aria-labelledby="tab-len">
+      <div class="plot" data-plot="read_len"></div>
+      <details><summary>Table view</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Read length</th><th class="num">Reads</th><th class="num">Bases</th></tr></thead>
+          <tbody>{% for bin, reads, bases in len_table %}<tr><td>{{ bin }}</td><td class="num">{{ reads }}</td><td class="num">{{ bases }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+    </div>
+    <div role="tabpanel" id="panel-qual" aria-labelledby="tab-qual" hidden>
+      <div class="plot" data-plot="read_qual"></div>
+      <details><summary>Table view</summary>
+        <div class="scroll"><table>
+          <thead><tr><th>Mean read quality</th><th class="num">Reads</th><th class="num">Bases</th></tr></thead>
+          <tbody>{% for bin, reads, bases in qual_table %}<tr><td>{{ bin }}</td><td class="num">{{ reads }}</td><td class="num">{{ bases }}</td></tr>{% endfor %}</tbody>
+        </table></div>
+      </details>
+    </div>
+    <div class="stats-grid">
+      {% for label, value in read_tiles %}<div class="stat"><div class="label">{{ label }}</div><div class="value">{{ value }}</div></div>{% endfor %}
+    </div>
+    <p class="caption">Coverage is estimated as total read bases ÷ primary assembly size ({{ asm_size }}).
+      Read quality is the Phred-scaled mean per-base error probability of each read.</p>
+  </section>
+</div>
+
+<!-- Row 2: QUAST + BUSCO -->
+<div class="row row-2">
+  <section class="card" id="quast" aria-labelledby="h-quast">
+    <div class="card-head"><h2 id="h-quast">Assembly statistics (QUAST)</h2></div>
+    <div class="toolbar">
+      <div role="tablist" aria-label="Assembly">
+        {% for key, label in quast_tabs %}
+        <button role="tab" id="tab-quast-{{ key }}" aria-controls="panel-quast-{{ key }}"
+                aria-selected="{{ 'true' if loop.first else 'false' }}"{% if not loop.first %} tabindex="-1"{% endif %}>{{ label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+    {% for key, label in quast_tabs %}
+    <div role="tabpanel" id="panel-quast-{{ key }}" aria-labelledby="tab-quast-{{ key }}"{% if not loop.first %} hidden{% endif %}>
+      <table>
+        <thead><tr><th>Metric</th><th class="num">{{ label }}</th></tr></thead>
+        <tbody>{% for metric, value in quast[key] %}<tr><td>{{ metric }}</td><td class="num">{{ value }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endfor %}
+  </section>
+
+  <div class="stack">
+  <section class="card" id="nx" aria-labelledby="h-nx">
+    <div class="card-head">
+      <h2 id="h-nx">Contiguity (Nx)</h2>
+      <div class="seg" role="group" aria-label="Y axis scale">
+        <button type="button" data-yscale="linear" data-plot="nx" aria-pressed="true">Linear</button>
+        <button type="button" data-yscale="log" data-plot="nx" aria-pressed="false">Log</button>
+      </div>
+    </div>
+    <div class="plot" data-plot="nx"></div>
+    <p class="caption">Contigs at least this long make up x% of the assembly; curves that stay higher for longer
+      mean a more contiguous assembly. The curves cross the N50 line at each assembly's N50.</p>
+    <details><summary>Table view</summary>
+      <div class="scroll"><table>
+        <thead><tr><th>Nx</th>{% for key, label in quast_tabs %}<th class="num">{{ label }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for nx, values in nx_table %}<tr><td>{{ nx }}</td>{% for v in values %}<td class="num">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </section>
+
+  <section class="card" id="busco" aria-labelledby="h-busco">
+    <div class="card-head">
+      <h2 id="h-busco">Gene completeness (BUSCO via compleasm)</h2>
+      <span class="badge">Lineage <strong>{{ lineage }}</strong></span>
+    </div>
+    <div class="tile">
+      <div class="label">Complete (single-copy + duplicated), primary assembly</div>
+      <div class="value">{{ complete_pct }}</div>
+      <div class="sub">of {{ busco_total }} BUSCO genes</div>
+    </div>
+    <div class="segbar" role="img" aria-label="{% for p in busco_parts %}{{ p.name }} {{ p.pct }}%{% if not loop.last %}, {% endif %}{% endfor %}">
+      {% for p in busco_parts %}{% if p.pct > 0 %}
+      <div class="part" style="flex: {{ p.pct }} 1 0; background: var({{ p.color }}); color: var(--on-series-{{ p.slot }});"
+           title="{{ p.name }}: {{ p.pct }}% ({{ p.count }} genes)" tabindex="0"><span class="lbl">{{ p.pct }}%</span></div>
+      {% endif %}{% endfor %}
+    </div>
+    <div class="legend">
+      {% for p in busco_parts %}{% if p.pct > 0 %}<span><span class="swatch" style="background: var({{ p.color }})"></span>{{ p.name }}</span>{% endif %}{% endfor %}
+    </div>
+    <table style="margin-top: 12px">
+      <thead><tr><th>Category</th><th class="num">Genes</th><th class="num">Percent</th></tr></thead>
+      <tbody>{% for p in busco_parts %}<tr><td><span class="swatch" style="background: var({{ p.color }})"></span>{{ p.name }} ({{ p.code }})</td><td class="num">{{ p.count }}</td><td class="num">{{ '%.2f'|format(p.pct) }}%</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="caption">Fragmented (F) and Incomplete (I) are compleasm's two classes of partially found genes.</p>
+  </section>
+  </div>
+</div>
+
+<!-- Row 3: Merqury stats + spectra-cn -->
+<div class="row row-3">
+  <section class="card" id="merqury" aria-labelledby="h-merqury">
+    <div class="card-head"><h2 id="h-merqury">k-mer QC (Merqury)</h2><span class="badge">Primary · k={{ kmer_size }}</span></div>
+    <div class="tiles">
+      <div class="tile">
+        <div class="label">Consensus quality (QV)</div>
+        <div class="value">{{ qv_text }}</div>
+        <div class="sub">{{ asm_only_kmers }} assembly-only k-mers of {{ asm_kmers }}</div>
+      </div>
+      <div class="tile">
+        <div class="label">Error rate</div>
+        <div class="value">{{ error_html }}</div>
+        <div class="sub">{% if error_per %}≈ 1 error per {{ error_per }}{% else %}no assembly-only k-mers found{% endif %}</div>
+      </div>
+      <div class="tile">
+        <div class="label">k-mer completeness</div>
+        <div class="value">{{ '%.2f'|format(completeness.pct) }}%</div>
+        <div class="sub">{{ completeness_found }} of {{ completeness_total }} solid read k-mers found in the assembly</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="spectra" aria-labelledby="h-spectra">
+    <div class="card-head"><h2 id="h-spectra">k-mer copy-number spectrum (spectra-cn)</h2><span class="badge">Primary assembly</span></div>
+    <div class="toolbar">
+      <div role="tablist" aria-label="Plot style">
+        <button role="tab" id="tab-st" aria-controls="panel-st" aria-selected="true">Stacked</button>
+        <button role="tab" id="tab-fl" aria-controls="panel-fl" aria-selected="false" tabindex="-1">Filled</button>
+        <button role="tab" id="tab-ln" aria-controls="panel-ln" aria-selected="false" tabindex="-1">Line</button>
+      </div>
+    </div>
+    <div role="tabpanel" id="panel-st" aria-labelledby="tab-st"><div class="plot" data-plot="spectra_stacked"></div></div>
+    <div role="tabpanel" id="panel-fl" aria-labelledby="tab-fl" hidden><div class="plot" data-plot="spectra_filled"></div></div>
+    <div role="tabpanel" id="panel-ln" aria-labelledby="tab-ln" hidden><div class="plot" data-plot="spectra_line"></div></div>
+    <p class="caption">Read k-mers by how often they occur in the reads (x) and how many times they occur in the
+      assembly (color). Read-only k-mers are missing from the assembly; bars at 0 are k-mers found only in the
+      assembly (likely errors). Double-click the plot to reset the view; click legend entries to hide/show them.
+      {% if spectra_omitted %}Multiplicities above {{ spectra_data_limit }} are not plotted ({{ spectra_omitted }} distinct k-mers).{% endif %}</p>
+    <details><summary>Table view</summary>
+      <div class="scroll"><table>
+        <thead><tr><th class="num">Multiplicity</th>{% for c in spectra_cols %}<th class="num">{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for mult, values in spectra_rows %}<tr><td class="num">{{ mult }}</td>{% for v in values %}<td class="num">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </section>
+</div>
+
+<!-- Row 4: tools + workflow -->
+<div class="row row-4">
+  <section class="card" id="tools" aria-labelledby="h-tools">
+    <div class="card-head"><h2 id="h-tools">Tools &amp; citations</h2></div>
+    <table>
+      <thead><tr><th>Tool</th><th>Version</th><th>Used for</th><th>Citation (DOI)</th></tr></thead>
+      <tbody>{% for t in tools %}<tr><td>{{ t.name }}</td><td class="mono">{{ t.version }}</td><td>{{ t.used_for }}</td>
+        <td class="nowrap">{% if t.doi %}<a href="https://doi.org/{{ t.doi }}">{{ t.doi }}</a>{% else %}–{% endif %}</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="caption">Versions are those installed in the pipeline's conda environments.</p>
+  </section>
+
+  <section class="card" id="workflow" aria-labelledby="h-workflow">
+    <div class="card-head"><h2 id="h-workflow">Workflow</h2></div>
+    {{ workflow_svg }}
+  </section>
+</div>
+
+<footer>
+  Generated by the pacbio_hifi_assembly Snakemake pipeline. Plots are interactive: hover for values, drag to
+  zoom, and use the camera icon to download an SVG.
+</footer>
+</main>
+
+{% for name, spec in specs.items() %}<script type="application/json" data-spec="{{ name }}">{{ spec }}</script>
+{% endfor %}
+<script>{{ plotly_js }}</script>
+<script>
+(function () {
+  "use strict";
+  var SAMPLE = {{ sample | tojson }};
+  var specs = {};
+  document.querySelectorAll('script[data-spec]').forEach(function (el) {
+    specs[el.dataset.spec] = JSON.parse(el.textContent);
+  });
+  var rendered = [];
+
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function rgba(hex, a) {
+    var h = hex.replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    var n = parseInt(h, 16);
+    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+  function merge(a, b) { return Object.assign({}, a || {}, b); }
+
+  // Resolve each trace's color role (meta.color) and the chart chrome from the current theme's CSS variables
+  function themed(spec) {
+    var ink1 = cssVar('--text-primary'), ink2 = cssVar('--text-secondary'), grid = cssVar('--grid'),
+        axis = cssVar('--axis'), surface = cssVar('--surface-1');
+    var data = spec.data.map(function (t) {
+      var m = t.meta || {}, c = m.color ? cssVar(m.color) : null, out = Object.assign({}, t);
+      if (c) {
+        if (t.type === 'bar') out.marker = merge(t.marker, { color: c });
+        else {
+          out.line = merge(t.line, { color: c });
+          if (m.fillAlpha != null) out.fillcolor = rgba(c, m.fillAlpha);
+        }
+      }
+      return out;
+    });
+    var L = JSON.parse(JSON.stringify(spec.layout));
+    L.paper_bgcolor = surface; L.plot_bgcolor = surface;
+    L.font = merge(L.font, { color: ink2 });
+    ['xaxis', 'yaxis'].forEach(function (ax) {
+      L[ax] = merge(L[ax], { gridcolor: grid, linecolor: axis, tickcolor: axis, spikecolor: ink2 });
+    });
+    L.hoverlabel = { bgcolor: surface, bordercolor: axis, font: { color: ink1, family: (L.font || {}).family } };
+    (L.shapes || []).forEach(function (s) { s.line = merge(s.line, { color: ink2 }); });
+    (L.annotations || []).forEach(function (a) { a.font = merge(a.font, { color: ink2 }); });
+    if (L.legend) L.legend.font = merge(L.legend.font, { color: ink2 });
+    return { data: data, layout: L };
+  }
+
+  function render(div) {
+    var name = div.dataset.plot, t = themed(specs[name]);
+    Plotly.react(div, t.data, t.layout, {
+      displaylogo: false, responsive: true,
+      modeBarButtonsToRemove: ['select2d', 'lasso2d', 'autoScale2d'],
+      toImageButtonOptions: { format: 'svg', filename: SAMPLE + '_' + name }
+    });
+    if (rendered.indexOf(div) < 0) rendered.push(div);
+  }
+  // Plots in hidden tabs are drawn the first time they become visible (so they get the right width)
+  function showPlots(root) {
+    root.querySelectorAll('.plot').forEach(function (div) {
+      if (div.offsetParent === null) return;
+      if (rendered.indexOf(div) < 0) render(div); else Plotly.Plots.resize(div);
+    });
+  }
+
+  // Tabs (click + arrow keys)
+  document.querySelectorAll('[role="tablist"]').forEach(function (list) {
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    function select(tab) {
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+        t.tabIndex = on ? 0 : -1;
+        document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+      });
+      showPlots(document.getElementById(tab.getAttribute('aria-controls')));
+    }
+    tabs.forEach(function (t) { t.addEventListener('click', function () { select(t); }); });
+    list.addEventListener('keydown', function (e) {
+      var i = tabs.indexOf(document.activeElement);
+      if (i < 0 || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+      var next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus(); select(next);
+      e.preventDefault();
+    });
+  });
+
+  // Reads / Bases toggle for the read histograms
+  var yButtons = document.querySelectorAll('[data-yswitch]');
+  yButtons.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var series = Number(btn.dataset.yswitch), title = btn.textContent;
+      yButtons.forEach(function (b) { b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'); });
+      ['read_len', 'read_qual'].forEach(function (name) {
+        var spec = specs[name];
+        spec.data.forEach(function (t, i) { t.visible = i === series; });
+        spec.layout.yaxis.title.text = title;
+        spec.layout.yaxis.uirevision = title;
+        var div = document.querySelector('.plot[data-plot="' + name + '"]');
+        if (rendered.indexOf(div) >= 0) render(div);
+      });
+    });
+  });
+
+  // Linear / log y axis toggle
+  document.querySelectorAll('[data-yscale]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var name = btn.dataset.plot, type = btn.dataset.yscale, spec = specs[name];
+      btn.parentNode.querySelectorAll('button').forEach(function (b) {
+        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+      });
+      spec.layout.yaxis.type = type;
+      spec.layout.yaxis.uirevision = type;
+      var div = document.querySelector('.plot[data-plot="' + name + '"]');
+      if (rendered.indexOf(div) >= 0) render(div);
+    });
+  });
+
+  // BUSCO bar: print a part's share only where it fits
+  function fitSegLabels() {
+    document.querySelectorAll('.segbar .part').forEach(function (p) {
+      var l = p.querySelector('.lbl');
+      l.style.visibility = 'visible';
+      if (l.offsetWidth + 12 > p.clientWidth) l.style.visibility = 'hidden';
+    });
+  }
+
+  // Theme: follows the OS setting until toggled
+  var dark = window.matchMedia('(prefers-color-scheme: dark)');
+  var toggle = document.getElementById('theme-toggle');
+  function isDark() {
+    var t = document.documentElement.dataset.theme;
+    return t ? t === 'dark' : dark.matches;
+  }
+  function applyTheme() {
+    toggle.textContent = isDark() ? 'Light mode' : 'Dark mode';
+    toggle.setAttribute('aria-pressed', isDark() ? 'true' : 'false');
+    rendered.forEach(render);
+  }
+  toggle.addEventListener('click', function () {
+    document.documentElement.dataset.theme = isDark() ? 'light' : 'dark';
+    applyTheme();
+  });
+  dark.addEventListener('change', applyTheme);
+
+  window.addEventListener('resize', fitSegLabels);
+  showPlots(document);
+  fitSegLabels();
+  applyTheme();
+})();
+</script>
+</body>
+</html>

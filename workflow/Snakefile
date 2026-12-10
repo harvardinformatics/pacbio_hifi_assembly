@@ -1,3 +1,4 @@
+import shlex
 from snakemake.exceptions import WorkflowError
 
 
@@ -143,22 +144,51 @@ def get_lineage(wildcards):
     else:
         return f"-l {lineage}"
 
-#Fxn to describe the sample's input data for the QC report's workflow diagram
+#Fxn to describe the sample's input data (incl. read file paths from the config) for the QC report
 def get_report_sample_args(wildcards):
     samp = config["samples"][wildcards.sample]
     platform = "hifi" if "hifi" in samp else "ont"
-    n_files = len(get_reads(wildcards))
-    args = [f"--platform {platform}", f"--read-format {samp['readFileType']}", f"--num-read-files {n_files}"]
+    args = [f"--platform {platform}", f"--read-format {samp['readFileType']}",
+            "--read-files " + " ".join(shlex.quote(f) for f in get_reads(wildcards))]
     if samp.get("hic1"):
-        args.append("--hic")
+        args.append(f"--hic-reads {shlex.quote(samp['hic1'])} {shlex.quote(samp['hic2'])}")
     if samp.get("ultralong"):
-        args.append("--ultralong")
+        args.append(f"--ultralong-reads {shlex.quote(samp['ultralong'])}")
     return " ".join(args)
+
+#Tools whose versions are listed in the QC report, and the conda env each one runs in
+TOOL_ENVS = {
+    "seqkit": "envs/seqkit.yaml",
+    "samtools": "envs/bam2fastq.yaml",
+    "hifiasm": "envs/hifiasm.yaml",
+    "quast": "envs/quast.yaml",
+    "compleasm": "envs/compleasm.yaml",
+    "merqury": "envs/merqury.yaml",
+}
+TOOL_VERSION_CMDS = {
+    "seqkit": "seqkit version",
+    "samtools": "samtools --version | sed -n 1p",
+    "hifiasm": "hifiasm --version",
+    "quast": "quast.py --version | tail -n 1",
+    "compleasm": "compleasm --version",
+    #merqury.sh and meryl don't report a version number, so read it from the conda package metadata
+    "merqury": r"ls $CONDA_PREFIX/conda-meta | sed -n 's/^\(merqury\|meryl\)-\([^-]*\)-.*\.json$/\1 \2/p'",
+}
+
+#Fxn to get the tool version files for the QC report (samtools only runs for BAM input)
+def get_report_versions(wildcards):
+    tools = ["seqkit", "hifiasm", "quast", "compleasm", "merqury"]
+    if config["samples"][wildcards.sample]["readFileType"] == "bam":
+        tools.insert(1, "samtools")
+    return [f"results/versions/{tool}.txt" for tool in tools]
 
 ###########################################################
 
 wildcard_constraints:
     haplo="p_ctg|hap1\\.p_ctg|hap2\\.p_ctg"
+
+#Trivial jobs (print a version number) run on the head node instead of being submitted to the cluster
+localrules: tool_version
 
 rule all:
     input:
@@ -224,7 +254,7 @@ rule read_qc:
         len_hist = "results/read_qc/{sample}.read_length_hist.tsv",
         qual_hist = "results/read_qc/{sample}.read_quality_hist.tsv"
     conda:
-        "envs/read_qc.yaml"
+        "envs/seqkit.yaml"
     params:
         len_bin = 100, #histogram bin width (bp)
         qual_bin = 0.5 #histogram bin width (Phred)
@@ -383,6 +413,33 @@ rule busco:
         compleasm run -a {input} -o {params.prefix} -t {threads} {params.lineage} &> {log}
         """
 
+#Contig lengths of each assembly, for the Nx plot in the QC report
+rule contig_lengths:
+    input:
+        assem_outdir + "/{sample}.{haplo}.fa"
+    output:
+        "results/assembly_qc/{sample}.{haplo}.contig_lengths.tsv"
+    conda:
+        "envs/seqkit.yaml"
+    shell:
+        "seqkit fx2tab -n -i -l {input} > {output}"
+
+#Record a tool's version (run in that tool's conda env) for the QC report
+rule tool_version:
+    output:
+        "results/versions/{tool}.txt"
+    wildcard_constraints:
+        tool = "|".join(TOOL_ENVS)
+    conda:
+        lambda wildcards: TOOL_ENVS[wildcards.tool]
+    params:
+        cmd = lambda wildcards: TOOL_VERSION_CMDS[wildcards.tool]
+    shell:
+        """
+        mkdir -p $(dirname {output})
+        {params.cmd} > {output}
+        """
+
 #Compile read + assembly QC into a single self-contained interactive HTML report per sample
 rule qc_report:
     input:
@@ -394,6 +451,10 @@ rule qc_report:
         quast_hap2 = "results/assembly_qc/{sample}.hap2.p_ctg.quast/report.tsv",
         busco = "results/assembly_qc/{sample}.p_ctg.compleasm/summary.txt",
         merqury = "results/assembly_qc/{sample}.p_ctg.merqury",
+        lengths_pri = "results/assembly_qc/{sample}.p_ctg.contig_lengths.tsv",
+        lengths_hap1 = "results/assembly_qc/{sample}.hap1.p_ctg.contig_lengths.tsv",
+        lengths_hap2 = "results/assembly_qc/{sample}.hap2.p_ctg.contig_lengths.tsv",
+        versions = get_report_versions,
         #script + template are inputs so editing them triggers a rerun of the report
         script = workflow.basedir + "/scripts/qc_report.py",
         template = workflow.basedir + "/scripts/qc_report_template.html"
@@ -427,6 +488,10 @@ rule qc_report:
             --merqury-completeness {params.merqury_prefix}.completeness.stats \
             --merqury-spectra-cn {params.merqury_prefix}.{params.merqury_asm}.spectra-cn.hist \
             --merqury-asm-only {params.merqury_prefix}.{params.merqury_asm}.only.hist \
+            --contig-lengths-primary {input.lengths_pri} \
+            --contig-lengths-hap1 {input.lengths_hap1} \
+            --contig-lengths-hap2 {input.lengths_hap2} \
+            --versions {input.versions} \
             --template {input.template} \
             --output {output} &> {log}
         """

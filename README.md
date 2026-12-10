@@ -146,7 +146,8 @@ You can now detach from the `screen` session (press `Ctrl + A` then `D`) and log
 ## Outputs
 All outputs are written to `workflow/results/`:
 
-- `{sample}.qc_report.html`: an interactive QC report for each sample, summarizing the input reads (read length and quality distributions, estimated coverage), assembly statistics (QUAST), gene completeness (compleasm) and k-mer QV, completeness and copy-number spectra (Merqury). The file is self-contained, so you can download it and open it in any web browser.
+- `{sample}.qc_report.html`: an interactive QC report for each sample, with a highlights summary, the sample's input files, input read stats (read length and quality distributions, estimated coverage), assembly statistics (QUAST) and contiguity (Nx plot), gene completeness (compleasm), k-mer QV, completeness and copy-number spectra (Merqury), and the versions and citations of the tools used. The file is self-contained, so you can download it and open it in any web browser.
 - `assembly/`: the final primary (`{sample}.p_ctg.fa`) and haplotype (`{sample}.hap1.p_ctg.fa`, `{sample}.hap2.p_ctg.fa`) assemblies
 - `read_qc/`: summary stats and read length/quality histograms of the input reads
-- `assembly_qc/`: the full output of QUAST, compleasm and Merqury
+- `assembly_qc/`: the full output of QUAST, compleasm and Merqury, plus the contig lengths of each assembly
+- `versions/`: the version of each tool used

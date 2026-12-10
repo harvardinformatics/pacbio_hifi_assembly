@@ -2,8 +2,8 @@
 """Compile one sample's read and assembly QC results into a self-contained,
 interactive HTML report (plotly.js is embedded, so the file works offline).
 
-Inputs are the outputs of the pipeline's read_qc, quast, busco (compleasm) and
-merqury rules; the page layout lives in the Jinja2 template passed with
+Inputs are the outputs of the pipeline's read_qc, quast, busco (compleasm),
+merqury, contig_lengths and tool_version rules; the page layout lives in the Jinja2 template passed with
 --template. Plot colors are not set here: each trace names a CSS color role in
 its `meta`, and the page resolves those roles for light or dark mode.
 """
@@ -13,6 +13,7 @@ import datetime
 import html
 import json
 import math
+import os
 import re
 import sys
 
@@ -34,6 +35,18 @@ BUSCO_CATEGORIES = [
     ("M", "Missing"),
 ]
 
+ASSEMBLIES = [("pri", "Primary"), ("hap1", "Hap 1"), ("hap2", "Hap 2")]
+
+# tools listed in the report, keyed by version file name: (name, used for, DOI)
+TOOLS = {
+    "seqkit": ("SeqKit", "Read QC, contig lengths", "10.1002/imt2.191"),
+    "samtools": ("SAMtools", "BAM to FASTQ conversion", "10.1093/gigascience/giab008"),
+    "hifiasm": ("hifiasm", "Genome assembly", "10.1038/s41592-020-01056-5"),
+    "quast": ("QUAST", "Contiguity statistics", "10.1093/bioinformatics/btt086"),
+    "compleasm": ("compleasm", "BUSCO gene completeness", "10.1093/bioinformatics/btad595"),
+    "merqury": ("Merqury", "k-mer QV, completeness and spectra", "10.1186/s13059-020-02134-9"),
+}
+
 # merqury spectra-cn categories, in stacking order (read-only at the bottom)
 COPY_LABELS = {"read-only": "Read-only", "1": "1 copy", "2": "2 copies",
                "3": "3 copies", "4": "4 copies", ">4": ">4 copies"}
@@ -45,9 +58,9 @@ def parse_args():
     p.add_argument("--sample", required=True)
     p.add_argument("--platform", choices=["hifi", "ont"], required=True)
     p.add_argument("--read-format", choices=["bam", "fastq"], required=True)
-    p.add_argument("--num-read-files", type=int, required=True)
-    p.add_argument("--hic", action="store_true", help="Sample has Hi-C reads")
-    p.add_argument("--ultralong", action="store_true", help="Sample has ultra-long ONT reads")
+    p.add_argument("--read-files", nargs="+", required=True, help="Input read files, as given in the config")
+    p.add_argument("--hic-reads", nargs=2, metavar=("R1", "R2"), help="Hi-C read files, if used")
+    p.add_argument("--ultralong-reads", help="Ultra-long ONT read file, if used")
     p.add_argument("--kmer-size", type=int, required=True, help="k used for the meryl read database")
     p.add_argument("--read-stats", required=True)
     p.add_argument("--read-length-hist", required=True)
@@ -60,9 +73,17 @@ def parse_args():
     p.add_argument("--merqury-completeness", required=True)
     p.add_argument("--merqury-spectra-cn", required=True)
     p.add_argument("--merqury-asm-only", required=True)
+    p.add_argument("--contig-lengths-primary", required=True, help="seqkit fx2tab -n -i -l output")
+    p.add_argument("--contig-lengths-hap1", required=True)
+    p.add_argument("--contig-lengths-hap2", required=True)
+    p.add_argument("--versions", nargs="+", required=True, help="Tool version files (<tool>.txt)")
     p.add_argument("--template", required=True)
     p.add_argument("--output", required=True)
-    return p.parse_args()
+    args = p.parse_args()
+    args.num_read_files = len(args.read_files)
+    args.hic = args.hic_reads is not None
+    args.ultralong = args.ultralong_reads is not None
+    return args
 
 
 # ---------------------------------------------------------------- formatting
@@ -176,6 +197,30 @@ def load_asm_only(path):
     return {cat: int(count) for cat, _, count in read_two_col_tsv(path, header=False)}
 
 
+def load_contig_lengths(path):
+    with open(path) as f:
+        return [int(line.rstrip("\n\t").split("\t")[-1]) for line in f if line.strip()]
+
+
+def load_versions(paths):
+    """Tool version files (<tool>.txt) -> rows for the tools table."""
+    rows = []
+    for path in paths:
+        tool = os.path.basename(path).rsplit(".", 1)[0]
+        with open(path) as f:
+            text = f.read().strip()
+        if tool == "merqury":
+            # lines of "<package> <version>" for merqury and the meryl it runs
+            pkgs = dict(line.split(None, 1) for line in text.splitlines() if len(line.split()) == 2)
+            version = pkgs.get("merqury", "unknown") + (f" (meryl {pkgs['meryl']})" if "meryl" in pkgs else "")
+        else:
+            m = re.search(r"v?(\d+(?:\.\d+)+\S*)", text)
+            version = m.group(1) if m else (text or "unknown")
+        name, used_for, doi = TOOLS.get(tool, (tool, "", None))
+        rows.append(dict(name=name, version=version, used_for=used_for, doi=doi))
+    return rows
+
+
 # ---------------------------------------------------------------- plots
 
 def base_layout(xtitle, ytitle, height=320, hovermode="x"):
@@ -192,11 +237,11 @@ def base_layout(xtitle, ytitle, height=320, hovermode="x"):
     )
 
 
-def marker_line(x, label):
-    """A hairline reference marker at x, labelled at the top of the plot."""
+def marker_line(x, label, inside=False):
+    """A hairline reference marker at x, labelled at the top of the plot (above it, or just inside)."""
     shape = dict(type="line", xref="x", yref="paper", x0=x, x1=x, y0=0, y1=1, line=dict(width=1))
     note = dict(xref="x", yref="paper", x=x, y=1, text=label, showarrow=False,
-                xanchor="left", yanchor="bottom", xshift=4, font=dict(size=11))
+                xanchor="left", yanchor="top" if inside else "bottom", xshift=4, font=dict(size=11))
     return shape, note
 
 
@@ -329,6 +374,44 @@ def spectra_figures(spectra, asm_only, x_max, y_max, data_limit):
     return figs
 
 
+def nx_values(lengths, grid):
+    """Nx (contig length at which contigs this long or longer cover x% of the assembly) at each x in grid."""
+    lengths = sorted(lengths, reverse=True)
+    total = sum(lengths)
+    ys, idx, cum = [], 0, 0
+    for x in grid:
+        target = x / 100 * total
+        while idx < len(lengths) - 1 and cum + lengths[idx] < target:
+            cum += lengths[idx]
+            idx += 1
+        ys.append(lengths[idx])
+    return ys
+
+
+def nx_figure(contig_lengths):
+    """Nx curves of the three assemblies on a shared 0.1% grid (so the hover lines up across them)."""
+    grid = [i / 10 for i in range(1001)]
+    longest = max(max(lengths) for lengths in contig_lengths.values() if lengths)
+    scale, unit = (1e6, "Mb") if longest >= 1e6 else (1e3, "kb")
+    traces = []
+    for (key, label), color in zip(ASSEMBLIES, SERIES):
+        if not contig_lengths[key]:
+            continue
+        ys = nx_values(contig_lengths[key], grid)
+        traces.append(dict(type="scatter", name=label, x=grid, y=[y / scale for y in ys], mode="lines",
+                           line=dict(width=2, shape="hv"), customdata=[fmt_bp(y) for y in ys],
+                           hovertemplate=f"<b>%{{customdata}}</b> {html.escape(label)}<extra></extra>",
+                           meta=dict(color=color)))
+    layout = base_layout("Nx (% of assembly size)", f"Contig length ({unit})", hovermode="x unified")
+    layout.update(showlegend=True, legend=dict(orientation="h", x=0, y=1.02, xanchor="left", yanchor="bottom"))
+    layout["margin"]["t"] = 64
+    layout["xaxis"].update(range=[0, 100], dtick=10)
+    layout["yaxis"]["tickformat"] = "~g"
+    shape, note = marker_line(50, "N50", inside=True)
+    layout["shapes"], layout["annotations"] = [shape], [note]
+    return go.Figure(data=traces, layout=layout)
+
+
 def to_spec(fig):
     return safe_json(fig.to_plotly_json())
 
@@ -425,10 +508,21 @@ def main():
     completeness = load_merqury_completeness(args.merqury_completeness)
     spectra = load_spectra(args.merqury_spectra_cn)
     asm_only = load_asm_only(args.merqury_asm_only)
+    contig_lengths = {"pri": load_contig_lengths(args.contig_lengths_primary),
+                      "hap1": load_contig_lengths(args.contig_lengths_hap1),
+                      "hap2": load_contig_lengths(args.contig_lengths_hap2)}
+    tools = load_versions(args.versions)
 
-    # Estimated coverage: total read bases / primary assembly size (all contigs)
-    pri = dict(quast["pri"])
-    asm_size = int(pri.get("Total length (>= 0 bp)", pri.get("Total length")))
+    # Per-assembly headline numbers from QUAST (size and contig count over all contigs)
+    def quast_value(key, *metrics):
+        rows = dict(quast[key])
+        return next((rows[m] for m in metrics if m in rows), None)
+    asm = {key: dict(size=int(quast_value(key, "Total length (>= 0 bp)", "Total length")),
+                     contigs=int(quast_value(key, "# contigs (>= 0 bp)", "# contigs")),
+                     n50=int(quast_value(key, "N50"))) for key, _ in ASSEMBLIES}
+
+    # Estimated coverage: total read bases / primary assembly size
+    asm_size = asm["pri"]["size"]
     total_bases = int(stats["total_bases"])
     coverage = total_bases / asm_size if asm_size else float("nan")
 
@@ -451,6 +545,34 @@ def main():
                         color=SERIES[i], slot=i + 1) for i, (code, name) in enumerate(BUSCO_CATEGORIES)]
     complete_pct = busco["S"][0] + busco["D"][0]
 
+    def haps(field, fmt):
+        return f"Hap 1: {fmt(asm['hap1'][field])} · Hap 2: {fmt(asm['hap2'][field])}"
+    highlights = [
+        ("Assembly size", fmt_bp(asm["pri"]["size"]), haps("size", fmt_bp)),
+        ("Contigs", fmt_int(asm["pri"]["contigs"]), haps("contigs", fmt_int)),
+        ("Contig N50", fmt_bp(asm["pri"]["n50"]), haps("n50", fmt_bp)),
+        ("BUSCO single-copy", f"{busco['S'][0]:.2f}%", f"Complete (S + D): {complete_pct:.2f}% · {lineage}"),
+        ("Est. coverage", f"{coverage:.1f}×", f"{fmt_bp(total_bases)} of reads"),
+    ]
+
+    # Input read files as given in the config, plus the absolute path when that was relative
+    def file_entry(path):
+        return (path, None if os.path.isabs(path) else os.path.abspath(path))
+    platform_name = "HiFi" if args.platform == "hifi" else "ONT"
+    input_files = [(f"{platform_name} reads ({args.read_format.upper()})", [file_entry(f) for f in args.read_files])]
+    if args.hic:
+        input_files.append(("Hi-C reads (R1, R2)", [file_entry(f) for f in args.hic_reads]))
+    if args.ultralong:
+        input_files.append(("Ultra-long ONT reads", [file_entry(args.ultralong_reads)]))
+    any_relative = any(abs_path for _, files in input_files for _, abs_path in files)
+
+    # Nx table view: N10..N90 for each assembly
+    nx_points = list(range(10, 100, 10))
+    nx_cols = {key: nx_values(contig_lengths[key], nx_points) if contig_lengths[key] else ["–"] * len(nx_points)
+               for key, _ in ASSEMBLIES}
+    nx_table = [(f"N{x}", [fmt_bp(nx_cols[key][i]) if contig_lengths[key] else "–" for key, _ in ASSEMBLIES])
+                for i, x in enumerate(nx_points)]
+
     x_max, y_max = spectra_axis_limits(spectra, asm_only)
     max_mult = max(max(c) for c in spectra.values())
     data_limit = min(max_mult, max(int(x_max * 5), 200)) if x_max else min(max_mult, 1000)
@@ -464,6 +586,7 @@ def main():
     specs = {
         "read_len": to_spec(length_figure(len_bins, len_xmax, stats)),
         "read_qual": to_spec(quality_figure(qual_bins, stats)),
+        "nx": to_spec(nx_figure(contig_lengths)),
     }
     specs.update({f"spectra_{mode}": to_spec(fig) for mode, fig in spectra_figs.items()})
 
@@ -481,7 +604,13 @@ def main():
             ("Input format", f"{args.read_format.upper()} ({args.num_read_files} file{'s' if args.num_read_files != 1 else ''})"),
             ("Hi-C phasing", "yes" if args.hic else "no"),
             ("Ultra-long reads", "yes" if args.ultralong else "no"),
+            ("BUSCO lineage", lineage),
         ],
+        input_files=input_files,
+        any_relative=any_relative,
+        nx_table=nx_table,
+        highlights=highlights,
+        tools=tools,
         num_reads=fmt_int(stats["num_reads"]),
         coverage=f"{coverage:.1f}×",
         asm_size=fmt_bp(asm_size),
